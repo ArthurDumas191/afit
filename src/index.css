@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+:root {
+  --bg-surface: #FFFFFF;
+  --ink-primary: #111111;
+  --ink-muted: #737373;
+  --line-subtle: #EAEAEA;
+  --line-strong: #111111;
+
+  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  /* Atualizadas dinamicamente pelo boneco (src/engine/contrast.ts) */
+  --color-outfit: #2563EB;
+  --color-outfit-contrast: #FFFFFF;
+  --color-outfit-border: #2563EB;
+  --color-outfit-text-on-white: #2563EB;
+  --color-hair: #18181B;
+  --color-hair-contrast: #FFFFFF;
+  --color-hair-border: #18181B;
+  --color-hair-text-on-white: #18181B;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #FFFFFF;
+    color: #111111;
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    margin: 0;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.btn-outfit {
+  background-color: var(--color-outfit);
+  color: var(--color-outfit-contrast);
+  border: 2px solid var(--color-outfit-border);
+}
+
+.btn-hair {
+  background-color: var(--color-hair);
+  color: var(--color-hair-contrast);
+  border: 2px solid var(--color-hair-border);
+}
+
+.badge-outfit {
+  background-color: var(--color-outfit);
+  color: var(--color-outfit-contrast);
+  border: 1.5px solid var(--color-outfit-border);
+}
+
+.badge-hair {
+  background-color: var(--color-hair);
+  color: var(--color-hair-contrast);
+  border: 1.5px solid var(--color-hair-border);
+}

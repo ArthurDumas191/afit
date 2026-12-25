@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+.env.local
+*.local.json
+uploads/
+*.ogg
+*.m4a
+*.mp3
+*.wav
+
+# Extras padrão
+.vite/
+coverage/
+*.log
+.DS_Store
+Thumbs.db
