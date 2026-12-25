@@ -76,7 +76,7 @@ function AfitApp() {
               >
                 <MinimalAvatar
                   config={avatar}
-                  pose={hasWorkoutToday ? 'thumbsUp' : 'neutral'}
+                  showMedal={hasWorkoutToday}
                 />
               </button>
 

@@ -1,11 +1,74 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import {
-  buildWorkoutFromGemini,
-  geminiWorkoutResponseSchema,
-  parseWorkoutRequestSchema,
-  sanitizeAudioMimeType,
-} from '../src/ai/audioUtils';
+import { z } from 'zod';
+
+/**
+ * Função serverless 100% autocontida (zero imports relativos para ../src/)
+ * para evitar ERR_MODULE_NOT_FOUND no runtime ESM da Vercel.
+ */
+
+const MAX_AUDIO_BASE64_LENGTH = 5 * 1024 * 1024;
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/mp4',
+  'audio/webm',
+  'audio/ogg',
+  'audio/aac',
+  'audio/wav',
+  'audio/mpeg',
+  'audio/flac',
+]);
+
+function sanitizeAudioMimeType(raw?: string | null): string {
+  if (!raw) return 'audio/mp4';
+  const base = raw.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (base === 'audio/x-m4a' || base === 'audio/m4a') return 'audio/mp4';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  return ALLOWED_AUDIO_MIME_TYPES.has(base) ? base : 'audio/mp4';
+}
+
+const localDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar no formato YYYY-MM-DD');
+
+const requestSchema = z
+  .object({
+    audioBase64: z.string().min(1).max(MAX_AUDIO_BASE64_LENGTH).optional(),
+    mimeType: z.string().max(120).optional(),
+    text: z.string().trim().min(1).max(4000).optional(),
+    localDate: localDateSchema,
+    knownExercises: z.array(z.string().trim().min(1).max(80)).max(200).default([]),
+  })
+  .refine((data) => Boolean(data.audioBase64 || data.text), {
+    message: 'Envie um áudio ou um texto de treino.',
+  });
+
+const geminiStrengthSchema = z.object({
+  kind: z.literal('strength'),
+  name: z.string().trim().min(1).max(100),
+  isBodyweight: z.boolean().optional().default(false),
+  weightKg: z.number().min(0).max(600),
+  reps: z.array(z.number().int().min(1).max(300)).min(1),
+  notes: z.string().max(300).optional(),
+});
+
+const geminiActivitySchema = z.object({
+  kind: z.enum(['cardio', 'mobility']),
+  name: z.string().trim().min(1).max(100),
+  durationMin: z.number().min(1).max(600).optional(),
+  distanceKm: z.number().min(0).max(300).optional(),
+  intensity: z.string().max(60).optional(),
+  notes: z.string().max(300).optional(),
+});
+
+const geminiResponseSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  category: z.enum(['forca', 'cardio', 'mobilidade', 'misto']),
+  transcript: z.string().max(4000).optional().default(''),
+  exercises: z
+    .array(z.discriminatedUnion('kind', [geminiStrengthSchema, geminiActivitySchema]))
+    .min(1),
+});
 
 interface VercelLikeRequest extends IncomingMessage {
   body?: unknown;
@@ -84,6 +147,10 @@ function buildSystemPrompt(knownExercises: string[]): string {
   ].join('\n');
 }
 
+function scrubSecret(message: string, apiKey: string): string {
+  return apiKey ? message.replaceAll(apiKey, '[REDACTED]') : message;
+}
+
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Método não permitido. Use POST.' });
@@ -95,8 +162,12 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   const expectedPin = process.env.APP_PIN?.trim();
 
   if (!apiKey || !model || !expectedPin) {
-    sendJson(res, 503, {
-      error: 'Servidor de IA não configurado (defina GEMINI_API_KEY, GEMINI_MODEL e APP_PIN).',
+    const missing: string[] = [];
+    if (!apiKey) missing.push('GEMINI_API_KEY');
+    if (!model) missing.push('GEMINI_MODEL');
+    if (!expectedPin) missing.push('APP_PIN');
+    sendJson(res, 500, {
+      error: `Variável(is) ausente(s) no servidor: ${missing.join(', ')}.`,
     });
     return;
   }
@@ -116,7 +187,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     return;
   }
 
-  const parsedReq = parseWorkoutRequestSchema.safeParse(rawBody);
+  const parsedReq = requestSchema.safeParse(rawBody);
   if (!parsedReq.success) {
     sendJson(res, 400, {
       error: parsedReq.error.issues[0]?.message ?? 'Dados de entrada inválidos.',
@@ -125,9 +196,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   }
 
   const { audioBase64, mimeType, text, localDate, knownExercises } = parsedReq.data;
-  const parts: Array<Record<string, unknown>> = [
-    { text: buildSystemPrompt(knownExercises) },
-  ];
+  const parts: Array<Record<string, unknown>> = [{ text: buildSystemPrompt(knownExercises) }];
 
   if (audioBase64) {
     parts.push({
@@ -141,13 +210,10 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   }
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const geminiRes = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         generationConfig: {
@@ -158,12 +224,29 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     });
 
     if (!geminiRes.ok) {
-      const status = geminiRes.status === 429 ? 429 : 502;
-      sendJson(res, status, {
-        error:
-          geminiRes.status === 429
-            ? 'Limite da IA atingido agora. Tente de novo em instantes ou use o modo texto.'
-            : 'Falha ao processar o áudio na IA.',
+      let detail = '';
+      try {
+        const errBody = (await geminiRes.json()) as { error?: { message?: string } };
+        if (errBody.error?.message) {
+          detail = scrubSecret(errBody.error.message, apiKey).slice(0, 180);
+        }
+      } catch {
+        // ignora erro ao ler body de erro
+      }
+
+      if (geminiRes.status === 429) {
+        sendJson(res, 429, {
+          error: detail
+            ? `Cota/limite da IA atingido (429): ${detail}`
+            : 'Cota/limite da IA atingido agora. Tente em instantes ou use o modo texto.',
+        });
+        return;
+      }
+
+      sendJson(res, geminiRes.status === 400 ? 400 : 502, {
+        error: detail
+          ? `Erro do Gemini (${geminiRes.status}): ${detail}`
+          : `Falha ao processar o áudio no Gemini (HTTP ${geminiRes.status}).`,
       });
       return;
     }
@@ -187,22 +270,57 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     try {
       candidateObj = JSON.parse(cleanedJsonText);
     } catch {
-      sendJson(res, 502, { error: 'A IA retornou um formato inesperado.' });
+      sendJson(res, 502, { error: 'A IA retornou JSON inválido.' });
       return;
     }
 
-    const validatedAi = geminiWorkoutResponseSchema.safeParse(candidateObj);
+    const validatedAi = geminiResponseSchema.safeParse(candidateObj);
     if (!validatedAi.success) {
-      sendJson(res, 502, { error: 'A resposta da IA não passou na validação do treino.' });
+      sendJson(res, 502, {
+        error: `Resposta da IA fora do esquema esperado: ${validatedAi.error.issues[0]?.message ?? 'inválido'}.`,
+      });
       return;
     }
 
-    const workout = buildWorkoutFromGemini(validatedAi.data, localDate, text ?? '');
+    const stamp = Date.now();
+    const exercises = validatedAi.data.exercises.map((ex, idx) => {
+      const id = `ex-${stamp}-${idx}`;
+      if (ex.kind === 'strength') {
+        return {
+          id,
+          kind: 'strength' as const,
+          name: ex.name,
+          isBodyweight: ex.isBodyweight || ex.weightKg === 0,
+          weightKg: ex.isBodyweight ? 0 : ex.weightKg,
+          reps: ex.reps,
+          notes: ex.notes,
+        };
+      }
+      return {
+        id,
+        kind: ex.kind,
+        name: ex.name,
+        durationMin: ex.durationMin,
+        distanceKm: ex.distanceKm,
+        intensity: ex.intensity,
+        notes: ex.notes,
+      };
+    });
+
+    const workout = {
+      id: `w-${stamp}`,
+      date: localDate,
+      title: validatedAi.data.title,
+      category: validatedAi.data.category,
+      rawTranscript: validatedAi.data.transcript || text || undefined,
+      exercises,
+    };
+
     sendJson(res, 200, {
       workout,
       transcript: validatedAi.data.transcript || text || '',
     });
   } catch {
-    sendJson(res, 502, { error: 'Erro de conexão ao consultar a IA.' });
+    sendJson(res, 502, { error: 'Erro de conexão ao consultar a API do Gemini.' });
   }
 }

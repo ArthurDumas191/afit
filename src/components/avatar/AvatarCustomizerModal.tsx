@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ThumbsUp } from 'lucide-react';
+import { Award } from 'lucide-react';
 import { resolveDynamicColor } from '@/engine/contrast';
 import { useAfit } from '@/state/AfitContext';
 import type {
@@ -9,7 +9,7 @@ import type {
   AvatarTopStyle,
 } from '@/types/domain';
 import { Modal } from '@/components/ui/Modal';
-import { MinimalAvatar, type AvatarPose } from './MinimalAvatar';
+import { MinimalAvatar } from './MinimalAvatar';
 
 const HAIR_STYLES: Array<{ id: AvatarHairStyle; label: string }> = [
   { id: 'bald', label: 'Careca' },
@@ -74,7 +74,7 @@ interface AvatarCustomizerModalProps {
 
 export function AvatarCustomizerModal({ open, onClose }: AvatarCustomizerModalProps) {
   const { avatar, updateAvatar } = useAfit();
-  const [previewPose, setPreviewPose] = useState<AvatarPose>('neutral');
+  const [previewMedal, setPreviewMedal] = useState(false);
   const outfitContrast = resolveDynamicColor(avatar.outfitColor);
   const hairContrast = resolveDynamicColor(avatar.hairColor);
 
@@ -89,7 +89,7 @@ export function AvatarCustomizerModal({ open, onClose }: AvatarCustomizerModalPr
       <div className="flex flex-col gap-5">
         <div className="flex flex-col items-center justify-center rounded-2xl border border-[#EAEAEA] bg-white py-5">
           <div className="w-36 aspect-[5/7] shrink-0">
-            <MinimalAvatar config={avatar} pose={previewPose} />
+            <MinimalAvatar config={avatar} showMedal={previewMedal} />
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
             <span className="badge-outfit rounded-full px-2.5 py-0.5 text-[11px] font-bold">
@@ -100,15 +100,15 @@ export function AvatarCustomizerModal({ open, onClose }: AvatarCustomizerModalPr
             </span>
             <button
               type="button"
-              onClick={() => setPreviewPose((p) => (p === 'thumbsUp' ? 'neutral' : 'thumbsUp'))}
+              onClick={() => setPreviewMedal((v) => !v)}
               className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold transition-colors ${
-                previewPose === 'thumbsUp'
+                previewMedal
                   ? 'bg-[#111111] text-white'
                   : 'border border-[#EAEAEA] bg-white text-[#737373] hover:border-[#111111] hover:text-[#111111]'
               }`}
             >
-              <ThumbsUp className="h-3 w-3" />
-              {previewPose === 'thumbsUp' ? 'Pose normal' : 'Ver joia'}
+              <Award className="h-3 w-3" />
+              {previewMedal ? 'Ocultar medalha' : 'Ver medalha'}
             </button>
           </div>
         </div>

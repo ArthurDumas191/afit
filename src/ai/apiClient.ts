@@ -30,7 +30,7 @@ export async function parseWorkoutViaApi(input: {
     return {
       ok: false,
       reason: 'unavailable',
-      message: 'Sem internet agora — use o texto ou os exemplos abaixo.',
+      message: 'Sem internet agora — use o modo texto abaixo.',
     };
   }
 
@@ -54,12 +54,23 @@ export async function parseWorkoutViaApi(input: {
       signal: controller.signal,
     });
 
-    const contentType = res.headers.get('content-type') ?? '';
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+
+    // Rota ausente no Vite dev local (404 ou SPA fallback devolvendo text/html)
+    if (res.status === 404 || (contentType.includes('text/html') && res.status < 500)) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: 'IA indisponível neste ambiente — abra pelo link da Vercel ou use o modo texto abaixo.',
+      };
+    }
+
+    // Erro interno não-JSON (ex.: crash da função serverless)
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
         reason: 'unavailable',
-        message: 'IA indisponível neste ambiente — use o modo texto.',
+        message: `Erro no servidor da IA (HTTP ${res.status}). Use o modo texto abaixo.`,
       };
     }
 
@@ -77,7 +88,7 @@ export async function parseWorkoutViaApi(input: {
       return {
         ok: false,
         reason: 'unavailable',
-        message: body.error ?? 'IA indisponível agora — use o modo texto.',
+        message: body.error ?? `Erro da IA (HTTP ${res.status}).`,
       };
     }
 
@@ -86,7 +97,7 @@ export async function parseWorkoutViaApi(input: {
       return {
         ok: false,
         reason: 'unavailable',
-        message: 'Resposta da IA inválida — use o modo texto.',
+        message: 'Resposta da IA inválida — use o modo texto abaixo.',
       };
     }
 
@@ -99,7 +110,7 @@ export async function parseWorkoutViaApi(input: {
     return {
       ok: false,
       reason: 'unavailable',
-      message: 'Não foi possível conectar à IA — usando modo texto local.',
+      message: 'Não foi possível conectar à API da IA — use o modo texto abaixo.',
     };
   } finally {
     window.clearTimeout(timeoutId);

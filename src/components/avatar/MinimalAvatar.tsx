@@ -2,22 +2,21 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { resolveDynamicColor } from '@/engine/contrast';
 import type { AvatarConfig } from '@/types/domain';
 
-export type AvatarPose = 'neutral' | 'thumbsUp';
-
 interface MinimalAvatarProps {
   config: AvatarConfig;
-  pose?: AvatarPose;
+  showMedal?: boolean;
   className?: string;
 }
 
 /**
  * Boneco 2D SVG minimalista em proporção vertical limpa (200x280, 5:7),
- * arredondado em formas cápsula bem espaçadas e SEM rosto (sem olhos nem boca).
- * Suporta pose `neutral` e `thumbsUp` ("joia" após registrar qualquer treino no dia).
+ * sempre em postura neutra relaxada, arredondado e SEM rosto.
+ * Quando `showMedal=true` (atividade registrada hoje), exibe uma medalha
+ * de ouro minimalista com contraste nítido mesmo em roupas claras.
  */
 export function MinimalAvatar({
   config,
-  pose = 'neutral',
+  showMedal = false,
   className = '',
 }: MinimalAvatarProps) {
   const prefersReducedMotion = useReducedMotion();
@@ -40,8 +39,8 @@ export function MinimalAvatar({
       xmlns="http://www.w3.org/2000/svg"
       role="img"
       aria-label={
-        pose === 'thumbsUp'
-          ? 'Boneco minimalista do afit dando joia'
+        showMedal
+          ? 'Boneco minimalista do afit com medalha de ouro'
           : 'Boneco minimalista do afit'
       }
       className={`block h-full w-full ${className}`}
@@ -123,7 +122,7 @@ export function MinimalAvatar({
         </g>
       ) : null}
 
-      {/* Braço esquerdo (sempre relaxado) */}
+      {/* Braços relaxados ao lado do corpo */}
       <rect
         x="42"
         y="99"
@@ -134,113 +133,38 @@ export function MinimalAvatar({
         stroke={skinStroke}
         strokeWidth={skinStrokeWidth}
       />
-
-      {/* Braço direito — neutro */}
-      {pose === 'neutral' ? (
-        <rect
-          x="140"
-          y="99"
-          width="18"
-          height="72"
-          rx="9"
-          fill={skin.hex}
-          stroke={skinStroke}
-          strokeWidth={skinStrokeWidth}
-        />
-      ) : null}
+      <rect
+        x="140"
+        y="99"
+        width="18"
+        height="72"
+        rx="9"
+        fill={skin.hex}
+        stroke={skinStroke}
+        strokeWidth={skinStrokeWidth}
+      />
 
       {/* Parte superior da roupa */}
       {config.topStyle === 'hoodie' ? (
         <g fill={outfit.hex} stroke={outfitStroke} strokeWidth={outfitStrokeWidth}>
           <rect x="78" y="88" width="44" height="16" rx="8" />
-          {/* Manga esquerda */}
           <rect x="41" y="96" width="20" height="62" rx="10" />
-          {/* Manga direita (apenas quando neutro) */}
-          {pose === 'neutral' ? <rect x="139" y="96" width="20" height="62" rx="10" /> : null}
-          {/* Tronco */}
+          <rect x="139" y="96" width="20" height="62" rx="10" />
           <rect x="67" y="95" width="66" height="78" rx="22" />
         </g>
       ) : config.topStyle === 'tshirt' ? (
         <g fill={outfit.hex} stroke={outfitStroke} strokeWidth={outfitStrokeWidth}>
           <rect x="41" y="96" width="20" height="32" rx="10" />
-          {pose === 'neutral' ? <rect x="139" y="96" width="20" height="32" rx="10" /> : null}
+          <rect x="139" y="96" width="20" height="32" rx="10" />
           <rect x="67" y="94" width="66" height="78" rx="20" />
         </g>
       ) : (
         <g fill={outfit.hex} stroke={outfitStroke} strokeWidth={outfitStrokeWidth}>
           <rect x="70" y="95" width="60" height="76" rx="18" />
           <rect x="74" y="89" width="12" height="15" rx="6" />
-          {pose === 'neutral' ? <rect x="114" y="89" width="12" height="15" rx="6" /> : <rect x="114" y="89" width="12" height="15" rx="6" />}
+          <rect x="114" y="89" width="12" height="15" rx="6" />
         </g>
       )}
-
-      {/* Braço direito — pose "thumbsUp" (joia erguido, limpo e arredondado) */}
-      {pose === 'thumbsUp' ? (
-        <motion.g
-          initial={prefersReducedMotion ? { rotate: 0 } : { rotate: 14, y: 4 }}
-          animate={{ rotate: 0, y: 0 }}
-          transition={{ duration: prefersReducedMotion ? 0 : 0.35, ease: 'easeOut' }}
-          style={{ transformOrigin: '138px 112px' }}
-        >
-          {/* Braço horizontal/inclinado saindo do ombro até o cotovelo */}
-          <rect
-            x="133"
-            y="104"
-            width="38"
-            height="18"
-            rx="9"
-            fill={config.topStyle === 'hoodie' ? outfit.hex : skin.hex}
-            stroke={config.topStyle === 'hoodie' ? outfitStroke : skinStroke}
-            strokeWidth={config.topStyle === 'hoodie' ? outfitStrokeWidth : skinStrokeWidth}
-          />
-          {/* Manga curta se camiseta */}
-          {config.topStyle === 'tshirt' ? (
-            <rect
-              x="131"
-              y="102"
-              width="24"
-              height="22"
-              rx="10"
-              fill={outfit.hex}
-              stroke={outfitStroke}
-              strokeWidth={outfitStrokeWidth}
-            />
-          ) : null}
-          {/* Antebraço subindo do cotovelo */}
-          <rect
-            x="155"
-            y="68"
-            width="18"
-            height="54"
-            rx="9"
-            fill={config.topStyle === 'hoodie' ? outfit.hex : skin.hex}
-            stroke={config.topStyle === 'hoodie' ? outfitStroke : skinStroke}
-            strokeWidth={config.topStyle === 'hoodie' ? outfitStrokeWidth : skinStrokeWidth}
-          />
-          {/* Mão fechada arredondada */}
-          <rect
-            x="152"
-            y="58"
-            width="24"
-            height="21"
-            rx="9"
-            fill={skin.hex}
-            stroke={skin.needsDarkBorder ? '#111111' : '#111111'}
-            strokeWidth={1.6}
-          />
-          {/* Polegar erguido fazendo "joia" */}
-          <rect
-            x="156"
-            y="40"
-            width="10"
-            height="22"
-            rx="5"
-            fill={skin.hex}
-            stroke="#111111"
-            strokeWidth={1.6}
-          />
-        </motion.g>
-      ) : null}
 
       {/* Detalhes mínimos do moletom */}
       {config.topStyle === 'hoodie' ? (
@@ -254,27 +178,70 @@ export function MinimalAvatar({
             fill={outfit.textColor}
             fillOpacity={0.14}
           />
-          <line
-            x1="93"
-            y1="103"
-            x2="93"
-            y2="120"
-            stroke={outfit.textColor}
-            strokeOpacity={0.45}
-            strokeWidth={2.5}
-            strokeLinecap="round"
-          />
-          <line
-            x1="107"
-            y1="103"
-            x2="107"
-            y2="120"
-            stroke={outfit.textColor}
-            strokeOpacity={0.45}
-            strokeWidth={2.5}
-            strokeLinecap="round"
-          />
+          {!showMedal ? (
+            <>
+              <line
+                x1="93"
+                y1="103"
+                x2="93"
+                y2="120"
+                stroke={outfit.textColor}
+                strokeOpacity={0.45}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+              />
+              <line
+                x1="107"
+                y1="103"
+                x2="107"
+                y2="120"
+                stroke={outfit.textColor}
+                strokeOpacity={0.45}
+                strokeWidth={2.5}
+                strokeLinecap="round"
+              />
+            </>
+          ) : null}
         </g>
+      ) : null}
+
+      {/* Medalha de ouro minimalista (visível quando há atividade salva hoje) */}
+      {showMedal ? (
+        <motion.g
+          initial={prefersReducedMotion ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.72, y: -4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.3, ease: 'easeOut' }}
+          style={{ transformOrigin: '100px 128px' }}
+        >
+          {/* Fita limpa em V */}
+          <path
+            d="M84 94L97 124H103L116 94H108L100 115L92 94H84Z"
+            fill="#1E293B"
+            stroke="#111111"
+            strokeWidth={1.2}
+            strokeLinejoin="round"
+          />
+          {/* Aro externo dourado com borda fina escura para contraste garantido */}
+          <circle
+            cx="100"
+            cy="132"
+            r="14"
+            fill="#FACC15"
+            stroke="#111111"
+            strokeWidth={2}
+          />
+          {/* Detalhe interno simples */}
+          <circle
+            cx="100"
+            cy="132"
+            r="9.5"
+            fill="#F59E0B"
+            stroke="#92400E"
+            strokeWidth={1}
+          />
+          {/* Brilho / núcleo minimalista */}
+          <circle cx="100" cy="132" r="4" fill="#FEF08A" />
+        </motion.g>
       ) : null}
 
       {/* Pernas em cápsula */}
