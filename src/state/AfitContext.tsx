@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { buildDemoWorkouts, DEFAULT_AVATAR, DEFAULT_USER_NAME } from '@/data/demoData';
+import { DEFAULT_AVATAR, DEFAULT_USER_NAME } from '@/data/defaults';
 import { buildAvatarCssVariables } from '@/engine/contrast';
 import { getTodayLocalDate } from '@/engine/date';
 import { backupPayloadSchema, MVP_SCHEMA_VERSION } from '@/schemas/domain';
@@ -12,12 +12,10 @@ interface AfitContextValue {
   userName: string;
   avatar: AvatarConfig;
   workouts: Workout[];
-  isDemoData: boolean;
   setUserName: (name: string) => void;
   updateAvatar: (patch: Partial<AvatarConfig>) => void;
   saveWorkout: (workout: Workout) => void;
   deleteWorkout: (workoutId: string) => void;
-  restoreDemo: () => void;
   clearAllWorkouts: () => void;
   exportJson: () => string;
   importJson: (raw: string) => { ok: true; count: number } | { ok: false; error: string };
@@ -30,8 +28,7 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [userName, setUserNameState] = useState(DEFAULT_USER_NAME);
   const [avatar, setAvatar] = useState<AvatarConfig>(DEFAULT_AVATAR);
-  const [workouts, setWorkouts] = useState<Workout[]>(() => buildDemoWorkouts(today));
-  const [isDemoData, setIsDemoData] = useState(true);
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -40,8 +37,11 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
       if (saved) {
         setUserNameState(saved.userName);
         setAvatar(saved.avatar);
-        setWorkouts(saved.workouts);
-        setIsDemoData(saved.isDemoData);
+        // Preserva todos os treinos reais; remove apenas registros seed marcados como demo-*
+        const realWorkouts = saved.isDemoData
+          ? saved.workouts.filter((w) => !w.id.startsWith('demo-'))
+          : saved.workouts;
+        setWorkouts(realWorkouts);
       }
       setHydrated(true);
     });
@@ -60,10 +60,11 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
   }, [avatar.outfitColor, avatar.hairColor]);
 
   const persist = useCallback(
-    (next: { userName: string; avatar: AvatarConfig; workouts: Workout[]; isDemoData: boolean }) => {
+    (next: { userName: string; avatar: AvatarConfig; workouts: Workout[] }) => {
       void savePersistedState({
         schemaVersion: MVP_SCHEMA_VERSION,
         ...next,
+        isDemoData: false,
       });
     },
     [],
@@ -71,8 +72,8 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    persist({ userName, avatar, workouts, isDemoData });
-  }, [hydrated, userName, avatar, workouts, isDemoData, persist]);
+    persist({ userName, avatar, workouts });
+  }, [hydrated, userName, avatar, workouts, persist]);
 
   const setUserName = useCallback((raw: string) => {
     const clean = raw.trim().slice(0, 40) || DEFAULT_USER_NAME;
@@ -84,7 +85,6 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const saveWorkout = useCallback((workout: Workout) => {
-    setIsDemoData(false);
     setWorkouts((prev) => {
       const idx = prev.findIndex((w) => w.id === workout.id);
       if (idx >= 0) {
@@ -100,17 +100,9 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
     setWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
   }, []);
 
-  const restoreDemo = useCallback(() => {
-    const demo = buildDemoWorkouts(getTodayLocalDate());
-    setWorkouts(demo);
-    setIsDemoData(true);
-    persist({ userName, avatar, workouts: demo, isDemoData: true });
-  }, [userName, avatar, persist]);
-
   const clearAllWorkouts = useCallback(() => {
     setWorkouts([]);
-    setIsDemoData(false);
-    persist({ userName, avatar, workouts: [], isDemoData: false });
+    persist({ userName, avatar, workouts: [] });
   }, [userName, avatar, persist]);
 
   const exportJson = useCallback(() => {
@@ -135,12 +127,10 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
         setUserNameState(result.data.userName);
         setAvatar(result.data.avatar);
         setWorkouts(result.data.workouts);
-        setIsDemoData(false);
         persist({
           userName: result.data.userName,
           avatar: result.data.avatar,
           workouts: result.data.workouts,
-          isDemoData: false,
         });
         return { ok: true, count: result.data.workouts.length };
       } catch {
@@ -157,12 +147,10 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
       userName,
       avatar,
       workouts,
-      isDemoData,
       setUserName,
       updateAvatar,
       saveWorkout,
       deleteWorkout,
-      restoreDemo,
       clearAllWorkouts,
       exportJson,
       importJson,
@@ -173,12 +161,10 @@ export function AfitProvider({ children }: { children: React.ReactNode }) {
       userName,
       avatar,
       workouts,
-      isDemoData,
       setUserName,
       updateAvatar,
       saveWorkout,
       deleteWorkout,
-      restoreDemo,
       clearAllWorkouts,
       exportJson,
       importJson,

@@ -106,6 +106,7 @@ export const parseWorkoutApiSuccessSchema = z.object({
     exercises: z.array(workoutExerciseSchema).min(1),
   }),
   transcript: z.string().optional(),
+  modelUsed: z.string().optional(),
 });
 
 export function buildWorkoutFromGemini(

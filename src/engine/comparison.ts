@@ -275,9 +275,6 @@ export function buildTitleSuggestions(workouts: readonly Workout[]): string[] {
   for (const w of sortWorkoutsDesc(workouts)) {
     push(w.title);
   }
-  for (const starter of ['Full Body Costas', 'Full Body Peito', 'Full Body Pernas', 'Corrida', 'Bike', 'Mobilidade']) {
-    push(starter);
-  }
   return out.slice(0, 8);
 }
 

@@ -9,13 +9,13 @@ import {
   Mic,
   PenLine,
   Plus,
+  RotateCw,
   Sparkles,
   Square,
   Trash2,
 } from 'lucide-react';
 import { blobToBase64, parseWorkoutViaApi } from '@/ai/apiClient';
 import { chooseSupportedMimeType } from '@/ai/audioUtils';
-import { EXAMPLE_AUDIO_PHRASES } from '@/data/demoData';
 import {
   buildTitleSuggestions,
   compareStrengthExercise,
@@ -52,9 +52,10 @@ export function RecordWorkoutScreen({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [canRetryAudio, setCanRetryAudio] = useState(false);
   const [showHeardTranscript, setShowHeardTranscript] = useState(false);
 
-  // Áudio mantido em memória caso a API peça PIN (401) para tentar de novo sem regravar
+  // Áudio mantido em memória caso a API peça PIN (401) ou esteja com demanda alta (503/429/rede)
   const [pendingAudio, setPendingAudio] = useState<{
     audioBase64?: string;
     mimeType?: string;
@@ -148,6 +149,7 @@ export function RecordWorkoutScreen({
     const clean = text.trim();
     if (!clean) return;
     if (notice) setStatusNotice(notice);
+    setCanRetryAudio(false);
     openDraft(parseWorkoutTranscript(clean, today));
   };
 
@@ -157,6 +159,7 @@ export function RecordWorkoutScreen({
   ) => {
     setIsProcessing(true);
     setStatusNotice(null);
+    setCanRetryAudio(false);
 
     const pin = (overridePin ?? loadSavedPin()).trim();
     const res = await parseWorkoutViaApi({
@@ -170,6 +173,7 @@ export function RecordWorkoutScreen({
 
     if (res.ok) {
       setPendingAudio(null);
+      setCanRetryAudio(false);
       setPinModalOpen(false);
       setPinError(null);
       if (res.transcript) setTranscript(res.transcript);
@@ -185,14 +189,19 @@ export function RecordWorkoutScreen({
       return;
     }
 
-    // Fallback limpo quando /api/parse-workout não está ativo, offline ou falhou
+    if (res.reason === 'retryable' && payload.audioBase64) {
+      setPendingAudio(payload);
+      setCanRetryAudio(true);
+      setStatusNotice(res.message);
+      return;
+    }
+
     setPendingAudio(null);
+    setCanRetryAudio(false);
     if (payload.text) {
       organizeLocally(payload.text, res.message);
     } else {
-      setStatusNotice(
-        `${res.message} Você pode digitar ou ditar pelo teclado abaixo.`,
-      );
+      setStatusNotice(res.message);
     }
   };
 
@@ -209,14 +218,18 @@ export function RecordWorkoutScreen({
   };
 
   const startRecording = async () => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setStatusNotice(
-        'Gravação direta indisponível neste navegador — digite ou use o ditado do teclado.',
-      );
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setStatusNotice('Gravação indisponível neste navegador — use o modo texto.');
       return;
     }
 
     setStatusNotice(null);
+    setCanRetryAudio(false);
+    setPendingAudio(null);
     setElapsedSeconds(0);
     chunksRef.current = [];
 
@@ -224,7 +237,7 @@ export function RecordWorkoutScreen({
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      setStatusNotice('Permissão de microfone negada. Use o campo de texto ou um exemplo.');
+      setStatusNotice('Permissão de microfone negada. Use o modo texto abaixo.');
       return;
     }
 
@@ -264,7 +277,7 @@ export function RecordWorkoutScreen({
       chunksRef.current = [];
 
       if (blob.size < 200) {
-        setStatusNotice('Áudio muito curto. Tente novamente ou digite o treino.');
+        setStatusNotice('Áudio muito curto. Tente novamente ou use o modo texto.');
         return;
       }
 
@@ -272,7 +285,7 @@ export function RecordWorkoutScreen({
         const audioBase64 = await blobToBase64(blob);
         await submitToAi({ audioBase64, mimeType: effectiveMime });
       } catch {
-        setStatusNotice('Não foi possível preparar o áudio — use o texto abaixo.');
+        setStatusNotice('Não foi possível preparar o áudio — use o modo texto.');
       }
     };
 
@@ -299,6 +312,11 @@ export function RecordWorkoutScreen({
       return;
     }
     await submitToAi(pendingAudio, pinDraft);
+  };
+
+  const handleRetryPendingAudio = async () => {
+    if (!pendingAudio) return;
+    await submitToAi(pendingAudio);
   };
 
   const startManualBlank = () => {
@@ -350,9 +368,9 @@ export function RecordWorkoutScreen({
           : {
               id,
               kind,
-              name: kind === 'cardio' ? 'Bike' : 'Alongamento',
+              name: kind === 'cardio' ? 'Cardio' : 'Mobilidade',
               durationMin: kind === 'cardio' ? 20 : 10,
-              intensity: 'Leve',
+              intensity: '',
             };
       const exercises = [...prev.exercises, item];
       return { ...prev, category: inferWorkoutCategory(exercises), exercises };
@@ -445,16 +463,29 @@ export function RecordWorkoutScreen({
           </div>
 
           {statusNotice ? (
-            <p className="w-full rounded-xl border border-[#EAEAEA] px-3 py-2 text-center text-xs font-semibold text-[#737373]">
-              {statusNotice}
-            </p>
+            <div className="w-full space-y-2 rounded-xl border border-[#EAEAEA] px-3 py-2.5 text-center">
+              <p className="text-xs font-semibold text-[#737373]">{statusNotice}</p>
+              {canRetryAudio && pendingAudio ? (
+                <Button
+                  type="button"
+                  variant="ink"
+                  size="sm"
+                  className="mx-auto"
+                  disabled={isProcessing}
+                  onClick={() => void handleRetryPendingAudio()}
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  Tentar novamente
+                </Button>
+              ) : null}
+            </div>
           ) : null}
 
           <div className="w-full space-y-2 pt-1">
             <textarea
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
-              placeholder='Ou digite / dite pelo teclado: "Hoje fiz full body costas, puxada frontal 3 de 10 com 65 kg e barra fixa 8, 7 e 6"'
+              placeholder="Descreva seu treino..."
               rows={3}
               className="w-full rounded-2xl border border-[#EAEAEA] bg-white p-3 text-sm font-medium text-[#111111] focus:border-[#111111] focus:outline-none"
             />
@@ -470,28 +501,6 @@ export function RecordWorkoutScreen({
             </Button>
           </div>
         </Card>
-
-        {/* 3 exemplos clicáveis */}
-        <div className="space-y-2">
-          <p className="px-1 text-[11px] font-bold uppercase tracking-wider text-[#737373]">
-            Exemplos rápidos
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {EXAMPLE_AUDIO_PHRASES.map((ex) => (
-              <button
-                key={ex.id}
-                type="button"
-                onClick={() => {
-                  setTranscript(ex.text);
-                  organizeLocally(ex.text);
-                }}
-                className="cursor-pointer rounded-full border border-[#EAEAEA] bg-white px-3 py-1.5 text-xs font-bold text-[#111111] hover:border-[#111111]"
-              >
-                {ex.label}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <button
           type="button"
@@ -527,7 +536,7 @@ export function RecordWorkoutScreen({
                 autoFocus
                 value={pinDraft}
                 onChange={(e) => setPinDraft(e.target.value)}
-                placeholder="Digite seu PIN"
+                placeholder="PIN"
                 className="min-w-0 flex-1 rounded-xl border border-[#EAEAEA] px-3 py-2.5 text-sm font-bold tabular-nums focus:border-[#111111] focus:outline-none"
               />
               <button
@@ -549,12 +558,18 @@ export function RecordWorkoutScreen({
                 onClick={() => {
                   setPinModalOpen(false);
                   setPendingAudio(null);
-                  setStatusNotice('Sem PIN — use o campo de texto ou os exemplos.');
+                  setStatusNotice('Sem PIN — use o modo texto.');
                 }}
               >
                 Usar texto
               </Button>
-              <Button type="submit" variant="outfit" size="md" className="flex-1" disabled={!pinDraft.trim() || isProcessing}>
+              <Button
+                type="submit"
+                variant="outfit"
+                size="md"
+                className="flex-1"
+                disabled={!pinDraft.trim() || isProcessing}
+              >
                 {isProcessing ? 'Enviando...' : 'Tentar de novo'}
               </Button>
             </div>
@@ -587,32 +602,33 @@ export function RecordWorkoutScreen({
           ) : null}
         </div>
 
-        {/* Título livre + sugestões rápidas */}
         <div className="space-y-2">
           <input
             type="text"
             aria-label="Título do treino"
             value={draft.title}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            placeholder="Título livre (ex.: Full Body Costas, Corrida...)"
+            placeholder="Título do treino"
             className="w-full rounded-xl border border-[#111111] bg-white px-3 py-2.5 text-sm font-bold text-[#111111] focus:outline-none"
           />
-          <div className="flex flex-wrap gap-1.5">
-            {titleSuggestions.slice(0, 6).map((sugg) => (
-              <button
-                key={sugg}
-                type="button"
-                onClick={() => setDraft({ ...draft, title: sugg })}
-                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                  draft.title.toLowerCase() === sugg.toLowerCase()
-                    ? 'bg-[#111111] text-white'
-                    : 'border border-[#EAEAEA] text-[#737373] hover:text-[#111111]'
-                }`}
-              >
-                {sugg}
-              </button>
-            ))}
-          </div>
+          {titleSuggestions.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {titleSuggestions.slice(0, 6).map((sugg) => (
+                <button
+                  key={sugg}
+                  type="button"
+                  onClick={() => setDraft({ ...draft, title: sugg })}
+                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    draft.title.toLowerCase() === sugg.toLowerCase()
+                      ? 'bg-[#111111] text-white'
+                      : 'border border-[#EAEAEA] text-[#737373] hover:text-[#111111]'
+                  }`}
+                >
+                  {sugg}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <label className="block">
@@ -627,7 +643,6 @@ export function RecordWorkoutScreen({
           />
         </label>
 
-        {/* Trecho discreto recolhível: o que entendi do áudio */}
         {draft.rawTranscript ? (
           <div className="border-t border-[#EAEAEA] pt-2">
             <button
@@ -651,7 +666,6 @@ export function RecordWorkoutScreen({
         ) : null}
       </Card>
 
-      {/* Exercícios editáveis */}
       <div className="space-y-2.5">
         {draft.exercises.map((ex) => {
           if (ex.kind === 'strength') {
@@ -667,12 +681,12 @@ export function RecordWorkoutScreen({
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    aria-label="Nome do exercício"
+                    aria-label="Exercício"
                     value={ex.name}
                     onChange={(e) =>
                       updateExercise(ex.id, (curr) => ({ ...curr, name: e.target.value }))
                     }
-                    placeholder="Nome do exercício"
+                    placeholder="Exercício"
                     className="min-w-0 flex-1 rounded-xl border border-[#EAEAEA] px-3 py-2 text-sm font-bold text-[#111111] focus:border-[#111111] focus:outline-none"
                   />
                   <button
@@ -696,7 +710,8 @@ export function RecordWorkoutScreen({
                       step="0.5"
                       min={0}
                       disabled={ex.isBodyweight}
-                      aria-label={`Peso total ${ex.name || 'exercício'}`}
+                      aria-label="Peso (kg)"
+                      placeholder="Peso"
                       value={ex.isBodyweight ? 0 : ex.weightKg}
                       onChange={(e) =>
                         updateExercise(ex.id, (curr) =>
@@ -712,7 +727,7 @@ export function RecordWorkoutScreen({
 
                   <input
                     type="text"
-                    aria-label={`Repetições ${ex.name || 'exercício'}`}
+                    aria-label="Reps"
                     value={repsTextMap[ex.id] ?? formatRepsList(ex.reps)}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -721,7 +736,7 @@ export function RecordWorkoutScreen({
                         curr.kind === 'strength' ? { ...curr, reps: parseRepsInput(val) } : curr,
                       );
                     }}
-                    placeholder="10, 10, 9"
+                    placeholder="Reps"
                     className="w-full min-w-0 rounded-xl border border-[#EAEAEA] px-3 py-2 text-sm font-bold text-[#111111] tabular-nums focus:border-[#111111] focus:outline-none"
                   />
                 </div>
@@ -776,12 +791,12 @@ export function RecordWorkoutScreen({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  aria-label="Nome da atividade"
+                  aria-label="Atividade"
                   value={ex.name}
                   onChange={(e) =>
                     updateExercise(ex.id, (curr) => ({ ...curr, name: e.target.value }))
                   }
-                  placeholder="Ex.: Bike, Corrida, Alongamento"
+                  placeholder="Atividade"
                   className="min-w-0 flex-1 rounded-xl border border-[#EAEAEA] px-3 py-2 text-sm font-bold text-[#111111] focus:border-[#111111] focus:outline-none"
                 />
                 <button
@@ -854,7 +869,7 @@ export function RecordWorkoutScreen({
                           : curr,
                       )
                     }
-                    placeholder="Leve"
+                    placeholder="Ritmo"
                     className="w-full min-w-0 rounded-xl border border-[#EAEAEA] px-2.5 py-1.5 text-sm font-bold"
                   />
                 </label>
@@ -864,7 +879,6 @@ export function RecordWorkoutScreen({
         })}
       </div>
 
-      {/* Adicionar item */}
       <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
@@ -880,7 +894,7 @@ export function RecordWorkoutScreen({
           className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#EAEAEA] bg-white px-3 py-1.5 text-xs font-bold text-[#111111] hover:border-[#111111]"
         >
           <Plus className="h-3.5 w-3.5" />
-          cardio / bike
+          cardio
         </button>
         <button
           type="button"

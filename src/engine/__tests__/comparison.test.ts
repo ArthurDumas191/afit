@@ -123,7 +123,6 @@ describe('comparison', () => {
     expect(unique.some((u) => u.key === 'remada curvada' && u.count === 2)).toBe(true);
 
     const titles = buildTitleSuggestions(sampleWorkouts);
-    expect(titles[0]).toBe('Full Body Peito');
-    expect(titles).toContain('Full Body Costas');
+    expect(titles).toEqual(['Full Body Peito', 'Full Body Costas']);
   });
 });

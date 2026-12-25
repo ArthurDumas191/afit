@@ -8,6 +8,12 @@ import { z } from 'zod';
  */
 
 const MAX_AUDIO_BASE64_LENGTH = 5 * 1024 * 1024;
+const PER_MODEL_TIMEOUT_MS = 11_000;
+const FALLBACK_RETRY_DELAY_MS = 600;
+const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.6-flash'] as const;
+
+const HIGH_DEMAND_ERROR_MESSAGE =
+  'A IA está temporariamente com demanda alta. Toque em tentar novamente em alguns segundos ou use o modo texto.';
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/mp4',
@@ -25,6 +31,38 @@ function sanitizeAudioMimeType(raw?: string | null): string {
   if (base === 'audio/x-m4a' || base === 'audio/m4a') return 'audio/mp4';
   if (base === 'audio/mp3') return 'audio/mpeg';
   return ALLOWED_AUDIO_MIME_TYPES.has(base) ? base : 'audio/mp4';
+}
+
+function buildModelQueue(primaryModel: string): string[] {
+  const seen = new Set<string>();
+  const queue: string[] = [];
+  for (const candidate of [primaryModel, ...FALLBACK_MODELS]) {
+    const clean = candidate.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    queue.push(clean);
+  }
+  return queue;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPermanentGeminiError(status: number, detail: string): boolean {
+  if (status === 400 || status === 401 || status === 403) return true;
+  if (/api[_\s]?key|invalid key|unauthorized|permission denied/i.test(detail)) {
+    return true;
+  }
+  return false;
+}
+
+function isTransientGeminiError(status: number, detail: string): boolean {
+  if (status === 503 || status === 429 || status === 500) return true;
+  if (/overloaded|high demand|quota|unavailable|try again|resource exhausted/i.test(detail)) {
+    return true;
+  }
+  return false;
 }
 
 const localDateSchema = z
@@ -158,13 +196,13 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim();
+  const primaryModel = process.env.GEMINI_MODEL?.trim();
   const expectedPin = process.env.APP_PIN?.trim();
 
-  if (!apiKey || !model || !expectedPin) {
+  if (!apiKey || !primaryModel || !expectedPin) {
     const missing: string[] = [];
     if (!apiKey) missing.push('GEMINI_API_KEY');
-    if (!model) missing.push('GEMINI_MODEL');
+    if (!primaryModel) missing.push('GEMINI_MODEL');
     if (!expectedPin) missing.push('APP_PIN');
     sendJson(res, 500, {
       error: `Variável(is) ausente(s) no servidor: ${missing.join(', ')}.`,
@@ -209,118 +247,162 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     parts.push({ text: `Relato do treino:\n${text}` });
   }
 
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const geminiRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+  const requestPayload = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    },
+  });
 
-    if (!geminiRes.ok) {
-      let detail = '';
-      try {
-        const errBody = (await geminiRes.json()) as { error?: { message?: string } };
-        if (errBody.error?.message) {
-          detail = scrubSecret(errBody.error.message, apiKey).slice(0, 180);
-        }
-      } catch {
-        // ignora erro ao ler body de erro
-      }
+  const modelQueue = buildModelQueue(primaryModel);
+  let lastTransientFailure = false;
+  let lastErrorStatus = 502;
+  let lastErrorMessage = 'Falha ao processar o áudio na IA.';
 
-      if (geminiRes.status === 429) {
-        sendJson(res, 429, {
-          error: detail
-            ? `Cota/limite da IA atingido (429): ${detail}`
-            : 'Cota/limite da IA atingido agora. Tente em instantes ou use o modo texto.',
-        });
-        return;
-      }
+  for (let i = 0; i < modelQueue.length; i += 1) {
+    const model = modelQueue[i];
+    const hasNext = i < modelQueue.length - 1;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
 
-      sendJson(res, geminiRes.status === 400 ? 400 : 502, {
-        error: detail
-          ? `Erro do Gemini (${geminiRes.status}): ${detail}`
-          : `Falha ao processar o áudio no Gemini (HTTP ${geminiRes.status}).`,
-      });
-      return;
-    }
-
-    const geminiJson = (await geminiRes.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-
-    const rawText = geminiJson.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    if (!rawText) {
-      sendJson(res, 502, { error: 'A IA não retornou conteúdo estruturado.' });
-      return;
-    }
-
-    const cleanedJsonText = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-
-    let candidateObj: unknown;
     try {
-      candidateObj = JSON.parse(cleanedJsonText);
-    } catch {
-      sendJson(res, 502, { error: 'A IA retornou JSON inválido.' });
-      return;
-    }
-
-    const validatedAi = geminiResponseSchema.safeParse(candidateObj);
-    if (!validatedAi.success) {
-      sendJson(res, 502, {
-        error: `Resposta da IA fora do esquema esperado: ${validatedAi.error.issues[0]?.message ?? 'inválido'}.`,
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const geminiRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestPayload,
+        signal: controller.signal,
       });
-      return;
-    }
 
-    const stamp = Date.now();
-    const exercises = validatedAi.data.exercises.map((ex, idx) => {
-      const id = `ex-${stamp}-${idx}`;
-      if (ex.kind === 'strength') {
+      if (!geminiRes.ok) {
+        let detail = '';
+        try {
+          const errBody = (await geminiRes.json()) as { error?: { message?: string } };
+          if (errBody.error?.message) {
+            detail = scrubSecret(errBody.error.message, apiKey).slice(0, 180);
+          }
+        } catch {
+          // ignora erro ao ler payload de erro
+        }
+
+        // Erro permanente: NÃO faz fallback
+        if (isPermanentGeminiError(geminiRes.status, detail)) {
+          sendJson(res, geminiRes.status === 400 ? 400 : 502, {
+            error: detail
+              ? `Erro do Gemini (${geminiRes.status}): ${detail}`
+              : `Falha ao processar o áudio no Gemini (HTTP ${geminiRes.status}).`,
+          });
+          return;
+        }
+
+        // Erro temporário (503, 429, 500, demanda alta): tenta próximo modelo
+        if (isTransientGeminiError(geminiRes.status, detail)) {
+          lastTransientFailure = true;
+          lastErrorStatus = 503;
+          lastErrorMessage = HIGH_DEMAND_ERROR_MESSAGE;
+          if (hasNext) {
+            await delay(FALLBACK_RETRY_DELAY_MS);
+            continue;
+          }
+          break;
+        }
+
+        lastErrorStatus = 502;
+        lastErrorMessage = detail
+          ? `Erro do Gemini (${geminiRes.status}): ${detail}`
+          : `Falha ao processar o áudio no Gemini (HTTP ${geminiRes.status}).`;
+        break;
+      }
+
+      const geminiJson = (await geminiRes.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+
+      const rawText = geminiJson.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      if (!rawText) {
+        lastErrorStatus = 502;
+        lastErrorMessage = 'A IA não retornou conteúdo estruturado.';
+        break;
+      }
+
+      const cleanedJsonText = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      let candidateObj: unknown;
+      try {
+        candidateObj = JSON.parse(cleanedJsonText);
+      } catch {
+        lastErrorStatus = 502;
+        lastErrorMessage = 'A IA retornou JSON inválido.';
+        break;
+      }
+
+      const validatedAi = geminiResponseSchema.safeParse(candidateObj);
+      if (!validatedAi.success) {
+        lastErrorStatus = 502;
+        lastErrorMessage = `Resposta da IA fora do esquema esperado: ${validatedAi.error.issues[0]?.message ?? 'inválido'}.`;
+        break;
+      }
+
+      const stamp = Date.now();
+      const exercises = validatedAi.data.exercises.map((ex, idx) => {
+        const id = `ex-${stamp}-${idx}`;
+        if (ex.kind === 'strength') {
+          return {
+            id,
+            kind: 'strength' as const,
+            name: ex.name,
+            isBodyweight: ex.isBodyweight || ex.weightKg === 0,
+            weightKg: ex.isBodyweight ? 0 : ex.weightKg,
+            reps: ex.reps,
+            notes: ex.notes,
+          };
+        }
         return {
           id,
-          kind: 'strength' as const,
+          kind: ex.kind,
           name: ex.name,
-          isBodyweight: ex.isBodyweight || ex.weightKg === 0,
-          weightKg: ex.isBodyweight ? 0 : ex.weightKg,
-          reps: ex.reps,
+          durationMin: ex.durationMin,
+          distanceKm: ex.distanceKm,
+          intensity: ex.intensity,
           notes: ex.notes,
         };
-      }
-      return {
-        id,
-        kind: ex.kind,
-        name: ex.name,
-        durationMin: ex.durationMin,
-        distanceKm: ex.distanceKm,
-        intensity: ex.intensity,
-        notes: ex.notes,
+      });
+
+      const workout = {
+        id: `w-${stamp}`,
+        date: localDate,
+        title: validatedAi.data.title,
+        category: validatedAi.data.category,
+        rawTranscript: validatedAi.data.transcript || text || undefined,
+        exercises,
       };
-    });
 
-    const workout = {
-      id: `w-${stamp}`,
-      date: localDate,
-      title: validatedAi.data.title,
-      category: validatedAi.data.category,
-      rawTranscript: validatedAi.data.transcript || text || undefined,
-      exercises,
-    };
-
-    sendJson(res, 200, {
-      workout,
-      transcript: validatedAi.data.transcript || text || '',
-    });
-  } catch {
-    sendJson(res, 502, { error: 'Erro de conexão ao consultar a API do Gemini.' });
+      sendJson(res, 200, {
+        workout,
+        transcript: validatedAi.data.transcript || text || '',
+        modelUsed: model,
+      });
+      return;
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      lastTransientFailure = true;
+      lastErrorStatus = 503;
+      lastErrorMessage = isTimeout ? HIGH_DEMAND_ERROR_MESSAGE : HIGH_DEMAND_ERROR_MESSAGE;
+      if (hasNext) {
+        await delay(FALLBACK_RETRY_DELAY_MS);
+        continue;
+      }
+      break;
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
+
+  sendJson(res, lastTransientFailure ? 503 : lastErrorStatus, {
+    error: lastTransientFailure ? HIGH_DEMAND_ERROR_MESSAGE : lastErrorMessage,
+  });
 }

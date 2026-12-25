@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, Eye, EyeOff, RotateCcw, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, EyeOff, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
 import { useAfit } from '@/state/AfitContext';
 import { loadSavedPin, savePin } from '@/storage/pinStorage';
 import { Button } from '@/components/ui/Button';
@@ -12,7 +12,7 @@ interface OtherModalProps {
 }
 
 export function OtherModal({ open, onClose, onOpenAvatar }: OtherModalProps) {
-  const { today, userName, workouts, setUserName, exportJson, importJson, restoreDemo, clearAllWorkouts } =
+  const { today, userName, workouts, setUserName, exportJson, importJson, clearAllWorkouts } =
     useAfit();
   const fileRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -84,7 +84,7 @@ export function OtherModal({ open, onClose, onOpenAvatar }: OtherModalProps) {
                   setPin(e.target.value);
                   savePin(e.target.value);
                 }}
-                placeholder="Salvo apenas neste aparelho"
+                placeholder="Digite o PIN"
                 className="min-w-0 flex-1 rounded-xl border border-[#EAEAEA] px-3 py-2.5 text-sm font-bold text-[#111111] tabular-nums focus:border-[#111111] focus:outline-none"
               />
               <button
@@ -101,7 +101,7 @@ export function OtherModal({ open, onClose, onOpenAvatar }: OtherModalProps) {
 
         <div className="space-y-2 border-t border-[#EAEAEA] pt-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#737373]">
-            Backup local ({workouts.length} treinos)
+            Backup local ({workouts.length} {workouts.length === 1 ? 'treino' : 'treinos'})
           </p>
 
           <div className="grid grid-cols-2 gap-2">
@@ -126,35 +126,22 @@ export function OtherModal({ open, onClose, onOpenAvatar }: OtherModalProps) {
           />
         </div>
 
-        <div className="space-y-2 border-t border-[#EAEAEA] pt-4">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#737373]">
-            Dados de exemplo
-          </p>
-          <div className="grid grid-cols-2 gap-2">
+        {workouts.length > 0 ? (
+          <div className="space-y-2 border-t border-[#EAEAEA] pt-4">
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                restoreDemo();
-                setStatus('Dados de exemplo restaurados.');
-              }}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Restaurar demo
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
+              className="w-full"
               onClick={() => {
                 clearAllWorkouts();
                 setStatus('Todos os treinos foram apagados.');
               }}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Limpar tudo
+              Limpar todos os treinos
             </Button>
           </div>
-        </div>
+        ) : null}
 
         {status ? (
           <p className="rounded-xl border border-[#111111] px-3 py-2 text-center text-xs font-bold text-[#111111]">

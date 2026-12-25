@@ -2,8 +2,8 @@ import { parseWorkoutApiSuccessSchema, sanitizeAudioMimeType } from '@/ai/audioU
 import type { Workout } from '@/types/domain';
 
 export type ApiParseResult =
-  | { ok: true; workout: Workout; transcript: string }
-  | { ok: false; reason: 'unauthorized' | 'unavailable'; message: string };
+  | { ok: true; workout: Workout; transcript: string; modelUsed?: string }
+  | { ok: false; reason: 'unauthorized' | 'retryable' | 'unavailable'; message: string };
 
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -29,13 +29,13 @@ export async function parseWorkoutViaApi(input: {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       ok: false,
-      reason: 'unavailable',
-      message: 'Sem internet agora — use o modo texto abaixo.',
+      reason: 'retryable',
+      message: 'Sem internet agora — tente novamente ou use o modo texto.',
     };
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 35_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 38_000);
 
   try {
     const res = await fetch('/api/parse-workout', {
@@ -65,22 +65,36 @@ export async function parseWorkoutViaApi(input: {
       };
     }
 
-    // Erro interno não-JSON (ex.: crash da função serverless)
     if (!contentType.includes('application/json')) {
       return {
         ok: false,
-        reason: 'unavailable',
+        reason: res.status === 503 || res.status === 429 ? 'retryable' : 'unavailable',
         message: `Erro no servidor da IA (HTTP ${res.status}). Use o modo texto abaixo.`,
       };
     }
 
-    const body = (await res.json()) as { error?: string; workout?: unknown; transcript?: string };
+    const body = (await res.json()) as {
+      error?: string;
+      workout?: unknown;
+      transcript?: string;
+      modelUsed?: string;
+    };
 
     if (res.status === 401) {
       return {
         ok: false,
         reason: 'unauthorized',
         message: body.error ?? 'PIN inválido ou ausente.',
+      };
+    }
+
+    if (res.status === 503 || res.status === 429) {
+      return {
+        ok: false,
+        reason: 'retryable',
+        message:
+          body.error ??
+          'A IA está temporariamente com demanda alta. Toque em tentar novamente em alguns segundos ou use o modo texto.',
       };
     }
 
@@ -105,12 +119,13 @@ export async function parseWorkoutViaApi(input: {
       ok: true,
       workout: parsed.data.workout,
       transcript: parsed.data.transcript ?? parsed.data.workout.rawTranscript ?? '',
+      modelUsed: parsed.data.modelUsed,
     };
   } catch {
     return {
       ok: false,
-      reason: 'unavailable',
-      message: 'Não foi possível conectar à API da IA — use o modo texto abaixo.',
+      reason: 'retryable',
+      message: 'Erro de conexão com a IA — toque em tentar novamente ou use o modo texto.',
     };
   } finally {
     window.clearTimeout(timeoutId);
